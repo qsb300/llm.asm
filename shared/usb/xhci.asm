@@ -10,7 +10,8 @@
 ;
 ; Public API:
 ;   int  xhci_start(uint32 tsc_mhz /*edi, 0 = unknown*/)
-;                        bring up all controllers and enumerate; eax = devices claimed
+;                        bring up all controllers and enumerate; eax = devices claimed.
+;                        Only the first call does the work (every driver's init may call it).
 ;   void xhci_poll(void) drain xHCI events and call the drivers' callbacks;
 ;                        safe from a timer ISR (re-entrancy guard inside)
 ;   plus the driver calls listed in xhci.inc
@@ -74,6 +75,10 @@ global xhci_poll
 global xhci_ctrl
 global xhci_configure
 global xhci_submit
+global xhci_kick
+global xhci_seen
+global xhci_nseen
+global xhci_stat
 global xhci_cfgdesc
 extern pml4_table
 extern xhci_drivers
@@ -653,13 +658,19 @@ enum_dev:
 .claimed:
     mov     [r14 + D_DRV], rsi
     inc     dword [rbx + S_NDEV]
+    xor     edx, edx
+    call    note_seen
     xor     eax, eax
     jmp     .out
 .nothid:                                ; no class driver wanted it
+    mov     edx, 1
+    call    note_seen
     call    disable_slot
     mov     eax, 1
     jmp     .out
 .fail:
+    mov     edx, -1
+    call    note_seen
     call    disable_slot
 .fail0:
     mov     eax, -1
@@ -670,6 +681,26 @@ enum_dev:
     pop     r12
     pop     rbp
     ret
+
+; note_seen: r14 = dev state, edx = 0 claimed / 1 no driver wanted it / -1 set-up failed.
+; Keeps a small list (vendor|product, class, speed, result) so a consumer can show what
+; is plugged in; xhci_seen is xhci_nseen entries of 16 bytes, at most 8.
+note_seen:
+    mov     eax, [rel xhci_nseen]
+    cmp     eax, 8
+    jae     .r
+    shl     eax, 4
+    lea     rcx, [rel xhci_seen]
+    add     rcx, rax
+    mov     eax, [r14 + D_VIDPID]
+    mov     [rcx], eax
+    mov     eax, [r14 + D_CLASS]
+    mov     [rcx + 4], eax
+    mov     eax, [r14 + D_SPEED]
+    mov     [rcx + 8], eax
+    mov     [rcx + 12], edx
+    inc     dword [rel xhci_nseen]
+.r: ret
 
 ; disable_slot: r14 = dev state (slot may be 0)
 disable_slot:
@@ -1076,6 +1107,8 @@ xhci_start:
     push    r14
     push    r15
     cld
+    cmp     byte [rel g_started], 0     ; second call (another class driver's init): nothing to redo
+    jne     .done
     mov     dword [rel g_nctrl], 0
     xor     r12d, r12d                  ; bus
 .bus:
@@ -1137,6 +1170,7 @@ xhci_start:
     cmp     r12d, 256
     jb      .bus
 .done:
+    mov     byte [rel g_started], 1
     xor     r12d, r12d
     xor     eax, eax
 .cnt:
@@ -1208,6 +1242,7 @@ handle_xfer:                            ; rbx = controller, event in S_ETRB
     push    r12
     push    r13
     push    r14
+    inc     dword [rel xhci_stat]       ; transfer events seen
     mov     eax, [rbx + S_ETRB + 12]
     mov     edx, eax
     shr     edx, 24                     ; slot
@@ -1219,7 +1254,7 @@ handle_xfer:                            ; rbx = controller, event in S_ETRB
     xor     r9d, r9d
 .dl:
     cmp     r9d, [rbx + S_NDEV]
-    jae     .out
+    jae     .nomatch
     imul    r10d, r9d, DEVSZ
     lea     r14, [rbx + S_DEVS]
     add     r14, r10
@@ -1231,7 +1266,7 @@ handle_xfer:                            ; rbx = controller, event in S_ETRB
     xor     r12d, r12d                  ; endpoint index
 .fe:
     cmp     r12d, [r14 + D_NEPS]
-    jae     .out
+    jae     .nomatch
     imul    eax, r12d, EPSZ
     lea     r9, [r14 + D_EP]
     add     r9, rax
@@ -1266,6 +1301,9 @@ handle_xfer:                            ; rbx = controller, event in S_ETRB
     mov     esi, r12d
     mov     edx, r13d
     call    rax
+    jmp     .out
+.nomatch:
+    inc     dword [rel xhci_stat + 4]   ; event for a slot / endpoint nobody owns
 .out:
     pop     r14
     pop     r13
@@ -1370,6 +1408,18 @@ xhci_submit:                            ; rdi = dev, esi = ep index, rdx = buf, 
     call    arm_ep
     pop     r14
     pop     rbx
+    ret
+
+; xhci_kick: rdi = dev, esi = ep index. Ring the endpoint's doorbell again without queuing
+; anything. A real controller keeps polling an endpoint whose transfer the device NAKed;
+; QEMU's xHCI model parks it until the next doorbell.
+xhci_kick:
+    imul    eax, esi, EPSZ
+    mov     ecx, [rdi + D_EP + rax + EP_DCI]
+    mov     rax, [rdi + D_CTRL]
+    mov     rax, [rax + S_DB]
+    mov     edx, [rdi + D_SLOT]
+    mov     [rax + rdx*4], ecx
     ret
 
 ; xhci_configure: rdi = dev, rsi = endpoint table (EPT_*), edx = count, ecx = cfgval
@@ -1565,6 +1615,11 @@ g_cb:           resb CB_SIZE * MAXCTRL
 alignb 8
 g_nctrl:        resd 1
 g_busy:         resb 1
+g_started:      resb 1
+alignb 4
+xhci_nseen:     resd 1
+xhci_seen:      resb 8 * 16
+xhci_stat:      resd 4
 alignb 4096
 usbmmio_pdpt:   resb 4096
 usbmmio_pd:     resb 4096
