@@ -172,9 +172,10 @@ greater than one. In single-session builds `/new` is an alias for `/clear`.
 | `/think` | Enable Qwen3 `<think>...</think>` reasoning mode |
 | `/nothink` | Disable reasoning mode (direct answers, default) |
 | `/tokens <text>` | Count the proposed prompt with the loaded tokenizer and current raw/think settings. Includes chat-template tokens in chat mode, before context-length clipping. Preserves history and pending `/more` continuation. |
+| `/tlog`, `/tlog dump`, `/tlog wrap`, `/tlog nowrap`, `/tlog clear` | `TLOG=1` builds only. A bare `/tlog` shows the usage and the state; any other unrecognised `/tlog ...` line shows the usage. Token log of the current session: how many tokens it holds (of its capacity), how many were recorded and how many were not, and whether it overwrites when full; or print the kept token ids, oldest first, as one comma separated line; or switch overwriting on or off (all sessions); or `/tlog clear`, which shows what the log holds and asks for `/tlog clear yes`, which empties the current session's log (its counts and full-ring notices start again; other sessions and a copy on the `/tlog send` host are not touched). See `tlog=` |
+| `/net`, `/net ip=a.b.c.d gw=a.b.c.d`, `/net nic=usb`, `/net start`, `/net stop` | `NET=1` builds only: a bare `/net` shows the usage and the network state (started or stopped, address, gateway, and once up the card and its link); options change this machine's address, the gateway or the card choice (nothing is saved across a reboot; the boot options of the same names are only the defaults); `/net start` brings the card and the stack up and says what is wrong if it cannot; `/net stop` makes `/tlog send` and `/tlog load` refuse until the next `/net start`. Changing an address stops the network until `/net start` applies it (the card is not reset). `start` and `stop` can share a line with options |
 | `/status` | Print one versioned JSON readiness record with the active core count and live chat context usage |
 | `/bench` | Reset KV-cache and run built-in latency/throughput benchmark prompt |
-| `/tlog`, `/tlog dump`, `/tlog wrap`, `/tlog nowrap`, `/tlog clear` | `TLOG=1` builds only. A bare `/tlog` shows the usage and the state; any other unrecognised `/tlog ...` line shows the usage. Token log of the current session: how many tokens it holds (of its capacity), how many were recorded and how many were not, and whether it overwrites when full; or print the kept token ids, oldest first, as one comma separated line; or switch overwriting on or off (all sessions); or `/tlog clear`, which shows what the log holds and asks for `/tlog clear yes`, which empties the current session's log (its counts and full-ring notices start again; other sessions are not touched). See `tlog=` |
 | `/clock` | Print TSC MHz vs effective frequency from APERF/MPERF (`0` / `n/a` when APERF does not increment, e.g. QEMU TCG) |
 | `/turbo on`, `/turbo off` | Apply or park the performance policy (EIST/HWP or `PERF_CTL`). Turbo is on at boot. Bare `/turbo` prints the current clock. |
 | `/new` | Multi-session builds: allocate a fresh isolated session and switch to it. Single-session builds: same as `/clear` |
@@ -202,20 +203,17 @@ Pass via QEMU `-append "..."`, `make os-run CMDLINE='...'`, or `make os-iso CMDL
 | `temp=F` | `0.0` | Sampling temperature (`0.0` = greedy) |
 | `topp=F` | `0.95` | Top-p threshold |
 | `seed=N` | `42` | PRNG seed |
+| `tlog=KiB` | `1024` | `TLOG=1` builds only. Size of the token log, per chat session (with `MAX_CHAT_SESSIONS=4` the heap holds 4 of them): a buffer that records every prompt token that is prefilled and every token generated, 4 bytes each (1 MiB = 262,144 tokens), allocated from the heap before the model. `/clear` and context resets leave it alone, so it keeps the whole history while the KV-cache holds only the context. When less than one more turn fits (`ctx` + 2 x `max_tokens`, at most half the log) a notice is printed once, so there is still room to `/tlog dump` before anything is lost. When it is full it stops recording (the rest is counted as not recorded and a notice is printed once) unless overwriting is on. `0` turns it off. Every session has its own log and records only its own tokens |
+| `tlog_wrap=0\|1` | `0` | `TLOG=1` builds only. `1`: a full token log overwrites its oldest tokens instead of stopping (`/tlog wrap` and `/tlog nowrap` change this while running) |
+| `ip=a.b.c.d` `gw=a.b.c.d` `nic=usb` | none, none, first card found | `NET=1` builds only: the defaults for `/net` (this machine's address with mask 255.255.255.0, the gateway, and `nic=usb` to skip the PCI cards and use a USB Ethernet adapter) |
 | `print_tokens=0\|1` | `0` | Print `PROMPT_TOKENS:` and `GEN_TOKENS:` markers |
 | `shutdown=0\|1` | `0` | Power off via ACPI after batch prompt completes |
 | `selftest=0\|1` | `0` | UEFI boots: also run the RAM read/write and heap allocation tests above 4 GiB (skips the loaded model) |
-| `tlog=KiB` | `1024` | `TLOG=1` builds only. Size of the token log, per chat session (with `MAX_CHAT_SESSIONS=4` the heap holds 4 of them): a buffer that records every prompt token that is prefilled and every token generated, 4 bytes each (1 MiB = 262,144 tokens), allocated from the heap before the model. `/clear` and context resets leave it alone, so it keeps the whole history while the KV-cache holds only the context. When less than one more turn fits (`ctx` + 2 x `max_tokens`, at most half the log) a notice is printed once, so there is still room to `/tlog dump` before anything is lost. When it is full it stops recording (the rest is counted as not recorded and a notice is printed once) unless overwriting is on. `0` turns it off. Every session has its own log and records only its own tokens |
-| `tlog_wrap=0\|1` | `0` | `TLOG=1` builds only. `1`: a full token log overwrites its oldest tokens instead of stopping (`/tlog wrap` and `/tlog nowrap` change this while running) |
 | `taps=0\|1` | `0` | qwen35 kernel only: print one `TAP` line (f64 sum, sum of abs, sum of squares, first 8 values) per layer and position, for comparison with a reference via `scripts/diff_taps.py` |
 | `logits=0\|1` | `0` | qwen35 kernel only: print the top-5 logits (`LG id:f32bits`) of every sampled token |
 | `batch=N` | `32` | Prefill chunk size (`0`/`1` = token by token); batched prefill is bit-identical |
 
 ---
-
-## Token log (`TLOG=1`)
-
-`make os TLOG=1` (output `build/asm-llm-os-tlog.elf`, its own object directory) keeps a log of every token the kernel prefills and generates, one ring per chat session, with `/tlog` to look at it. It is off by default; without it the kernel has none of its code or hooks. The log is in RAM: it survives `/clear` and context resets, not a reboot. Size: 53,536 bytes against 50,668 for the plain build (about 2.3 KB more `.text` and `.rodata`); the rings themselves come from the heap at boot (`tlog=KiB`).
 
 ## Architecture Overview
 
@@ -333,3 +331,22 @@ The guest prefixes the JSON line with `LLM_STATUS `. Version 1 reports
 `context_used` from the live chat position, and `context_capacity` from the
 active model context. The probe strips the prefix. To run the integration
 test with synthetic weights, use `python3 scripts/test_os_status.py`.
+
+## Optional features: token log (`TLOG=1`) and network (`NET=1`)
+
+Two independent build switches, both off by default. With both off the kernel has none of their code or hooks.
+
+| Build | Output | Adds |
+|---|---|---|
+| `make os` | `build/asm-llm-os.elf` | nothing |
+| `make os TLOG=1` | `build/asm-llm-os-tlog.elf` | the token log and `/tlog`, `/tlog dump`, `wrap`, `nowrap`, `clear` |
+| `make os NET=1` | `build/asm-llm-os-net.elf` | the network drivers and `/net` |
+| `make os TLOG=1 NET=1` | `build/asm-llm-os-tlog-net.elf` | both |
+
+Each has its own object directory under `build/`.
+
+Nothing starts at boot: `/net start` brings the card and the stack up and says what is wrong if it cannot.
+
+Supported cards (`shared/net/`): PCI Realtek RTL8168g / 8111g (10ec:8168, XID 0x4c0; checked on real hardware: link at 1000 Mbit, ARP, ping, UDP), RTL8168gu and RTL8168h/8111h/8168M (same sequences as Linux's r8169, not yet run on a chip), RTL8139 and register-compatible clones, Intel e1000 (QEMU's `-device e1000`) and the 82574L, virtio-net (legacy and modern, QEMU), and USB Ethernet adapters that offer a CDC-ECM configuration on an xHCI root port (checked on real hardware with a TP-Link UE300, an RTL8153: ARP, ping). The first card found is used, PCI before USB; `nic=usb` goes straight to the adapter. Other cards and chip revisions are refused with a message. The address is static: boot with `ip=192.168.1.200 gw=192.168.1.1` or set it after booting with `/net ip=192.168.1.200 gw=192.168.1.1`, then `/net start`. Nothing in the kernel polls the network yet, so ping is only answered while a user of the stack is running.
+
+Cost over the plain build (`.text` + `.rodata`, default options): `TLOG=1` about 2.3 KB; `NET=1` about 14.6 KB plus 368 KiB of `.bss`, mostly the cards' DMA rings and buffers; both about 19.8 KB (kernel file 51,736 bytes plain, 57,632 / 66,280 / 74,020 with `TLOG=1` / `NET=1` / both). The token log's own rings come from the heap at boot (`tlog=KiB`).

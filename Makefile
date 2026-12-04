@@ -67,9 +67,12 @@ SMP     ?= 16
 RAM     ?= 2G
 CMDLINE ?=
 CHAT_SESSIONS ?= 1
-# TLOG=1: bare-metal kernel with the token log and /tlog (tlog= tlog_wrap= boot options). Built in its
-# own directory; without it the kernel has none of its code.
+# Optional bare-metal features, independent of each other, each built in its own directory; with
+# both off the kernel has none of their code:
+#   TLOG=1  token log and /tlog (tlog= tlog_wrap= boot options)
+#   NET=1   network drivers (PCI cards and USB Ethernet adapters) and /net (ip= gw= nic=)
 TLOG ?= 0
+NET ?= 0
 
 ifneq ($(words $(CHAT_SESSIONS)),1)
 $(error CHAT_SESSIONS must be one integer from 1 to 4)
@@ -120,11 +123,14 @@ P2_DIR     := 02-baremetal-os
 ifeq ($(TLOG),1)
 OS_SUFFIX := $(OS_SUFFIX)-tlog
 endif
+ifeq ($(NET),1)
+OS_SUFFIX := $(OS_SUFFIX)-net
+endif
 OS_BUILD   := $(BUILD)/os$(OS_SUFFIX)
 OS_ELF64   := $(OS_BUILD)/asm-llm-os.elf64
 OS_ELF     := $(BUILD)/asm-llm-os$(OS_SUFFIX).elf
 OS_ISO     := $(BUILD)/asm-llm-os$(OS_SUFFIX).iso
-OS_AFLAGS  := -f elf64 -DBARE_METAL -DFAST_Q8=$(FAST_Q8) -DAVX1=$(AVX1) -DSSE2=$(SSE2) -DMAX_CHAT_SESSIONS=$(CHAT_SESSIONS) -DTLOG=$(TLOG) -I$(SHARED_DIR)/ -I$(P2_DIR)/
+OS_AFLAGS  := -f elf64 -DBARE_METAL -DFAST_Q8=$(FAST_Q8) -DAVX1=$(AVX1) -DSSE2=$(SSE2) -DMAX_CHAT_SESSIONS=$(CHAT_SESSIONS) -DTLOG=$(TLOG) -DNET=$(NET) -I$(SHARED_DIR)/ -I$(P2_DIR)/
 ifeq ($(MODEL_ARCH),qwen35)
 OS_AFLAGS  += -DQWEN35=1
 endif
@@ -144,10 +150,21 @@ OS_OBJS := \
 	$(OS_BUILD)/transformer.o \
 	$(OS_BUILD)/ctxshift.o \
 	$(OS_BUILD)/usb2ps2.o \
-	$(OS_BUILD)/xhci.o \
-	$(OS_BUILD)/xhci_drivers_hid.o
+	$(OS_BUILD)/xhci.o
+
 ifeq ($(TLOG),1)
 OS_OBJS += $(OS_BUILD)/tlog.o $(OS_BUILD)/tlogcmd.o
+endif
+
+# NET=1 adds the network drivers and /net. The xhci class driver table then also lists the
+# USB Ethernet driver; without it the table is keyboard / mouse only.
+NET_CORE    := nic netstack dhcp
+NET_DRIVERS := e1000 r8169 rtl8139 virtio_net usb_ecm
+NET_SHARED  := $(NET_CORE) $(NET_DRIVERS)
+ifeq ($(NET),1)
+OS_OBJS += $(OS_BUILD)/netcmd.o $(foreach m,$(NET_SHARED),$(OS_BUILD)/$(m).o) $(OS_BUILD)/xhci_drivers_net.o
+else
+OS_OBJS += $(OS_BUILD)/xhci_drivers_hid.o
 endif
 
 # --- Phase 3: Pure x86-64 Mini-GPT Training & Inference Engine (32 KB ELF) ---
@@ -245,10 +262,20 @@ $(OS_BUILD)/ctxshift.o: $(SHARED_DIR)/ctxshift.asm $(SHARED_DIR)/constants.inc $
 $(OS_BUILD)/tlog.o: $(SHARED_DIR)/tlog/tlog.asm | $(OS_BUILD)
 	$(NASM) $(OS_AFLAGS) $< -o $@
 
+# 02's own command modules, one directory per feature
 $(OS_BUILD)/tlogcmd.o: $(P2_DIR)/tlog/tlogcmd.asm $(P2_DIR)/os_constants.inc | $(OS_BUILD)
 	$(NASM) $(OS_AFLAGS) $< -o $@
 
+$(OS_BUILD)/netcmd.o: $(P2_DIR)/net/netcmd.asm | $(OS_BUILD)
+	$(NASM) $(OS_AFLAGS) $< -o $@
+
 $(foreach m,usb2ps2 xhci xhci_drivers_hid,$(OS_BUILD)/$(m).o): $(OS_BUILD)/%.o: $(SHARED_DIR)/usb/%.asm $(SHARED_DIR)/usb/xhci.inc | $(OS_BUILD)
+	$(NASM) $(OS_AFLAGS) -I$(SHARED_DIR)/usb/ $< -o $@
+
+$(foreach m,$(NET_CORE),$(OS_BUILD)/$(m).o): $(OS_BUILD)/%.o: $(SHARED_DIR)/net/%.asm | $(OS_BUILD)
+	$(NASM) $(OS_AFLAGS) $< -o $@
+
+$(foreach m,$(NET_DRIVERS) xhci_drivers_net,$(OS_BUILD)/$(m).o): $(OS_BUILD)/%.o: $(SHARED_DIR)/net/drivers/%.asm $(SHARED_DIR)/usb/xhci.inc | $(OS_BUILD)
 	$(NASM) $(OS_AFLAGS) -I$(SHARED_DIR)/usb/ $< -o $@
 
 $(OS_BUILD)/transformer.o: $(SHARED_DIR)/transformer.asm $(SHARED_DIR)/constants.inc $(SHARED_DIR)/sse2_compat.inc $(FAST_Q8_STAMP) | $(OS_BUILD)
