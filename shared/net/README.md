@@ -61,3 +61,8 @@ QEMU models the PCI cards (`-device e1000`, `e1000e`, `rtl8139`, `virtio-net-pci
 (`-netdev socket,udp=127.0.0.1:7001,localaddr=127.0.0.1:7002`) lets a script send raw Ethernet
 frames and check the replies, which is how ARP, ICMP and bulk transfers were checked. There is no
 QEMU model of the RTL8168 or of the Intel I2xx parts.
+
+With QEMU 5.2, `usb-net` holds a transmitted frame of 64 bytes or more until a shorter one follows,
+so `/tlog send` and large pings fail there; the same commands worked over a real adapter.
+
+`nettest/` is a boot image that only tests these drivers, for debugging on real hardware: `make nettest`.
