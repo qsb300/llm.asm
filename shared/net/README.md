@@ -1,11 +1,12 @@
 # shared/net - network cards and a minimal IP stack
 
-Polled, no interrupts, static addressing. A kernel calls `nic_init`, `net_init`, then sends and
-receives UDP datagrams; the token-log transfer in `tokxfer.asm` is the first user.
+Polled, no interrupts, static or DHCP addressing. A kernel calls `nic_init`, then `net_init` (or
+`dhcp_acquire`), then sends and receives UDP datagrams; the token-log transfer in `tokxfer.asm` is the first user.
 
 ```
 tokxfer.asm     blob GET / PUT over UDP (stop-and-wait, 1 KiB chunks); host side is tools/tokhost.py
-netstack.asm    ARP (answers and a 4-entry cache), ICMP echo replies, UDP send and receive
+dhcp.asm        DHCPv4 client: acquire, renew when the owner next asks (dhcp_refresh)
+netstack.asm    ARP (answers, announces, a 16-entry cache), ICMP echo replies, UDP send and receive
 nic.asm         picks the first card that answers and gives the stack one interface
 drivers/        one file per chip family (below)
 ```
@@ -39,9 +40,19 @@ Each driver exports the same four calls (`*_init`, `*_link`, `*_send`, `*_recv`)
 
 ## Limits
 
-Static IP and netmask 255.255.255.0 (no DHCP); one card; one bound UDP port; one received
-datagram queued; no IP fragmentation or options; UDP checksums not generated or checked;
+Nothing runs in the background, so a DHCP lease is renewed only when the owner calls
+`dhcp_refresh`, and an idle machine's lease can run out. No address conflict probe. One card; one bound UDP port; one received
+datagram queued; no IP fragmentation or options; UDP checksums not generated or checked (IPv4 header and ICMP checksums are checked);
 virtio-net and the USB driver cap frames at 1514 bytes; no multicast.
+
+## Security
+
+For a trusted LAN only. There is no authentication and nothing is encrypted: token logs (the
+conversation) cross the network readable. Transfer replies are taken only from the configured host
+and port, which a forged source address defeats. With DHCP, whoever answers first chooses the
+gateway, and the gateway is the default transfer host: set `host=` explicitly. ARP is unauthenticated,
+as everywhere. Malformed frames were tested by fuzzing `netstack`, `dhcp` and `tokxfer` in a user
+program; the drivers' descriptor handling was only read, and USB descriptor parsing was not reviewed.
 
 ## Testing without hardware
 
