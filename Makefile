@@ -71,6 +71,7 @@ CHAT_SESSIONS ?= 1
 # both off the kernel has none of their code:
 #   TLOG=1  token log and /tlog (tlog= tlog_wrap= boot options)
 #   NET=1   network drivers (PCI cards and USB Ethernet adapters) and /net (ip= gw= nic=)
+# `/tlog send` / `/tlog load` (tlog_host= tlog_port=) need both.
 TLOG ?= 0
 NET ?= 0
 
@@ -154,11 +155,14 @@ OS_OBJS := \
 
 ifeq ($(TLOG),1)
 OS_OBJS += $(OS_BUILD)/tlog.o $(OS_BUILD)/tlogcmd.o
+ifeq ($(NET),1)
+OS_OBJS += $(OS_BUILD)/tlognet.o            # /tlog send, load, host=
+endif
 endif
 
 # NET=1 adds the network drivers and /net. The xhci class driver table then also lists the
 # USB Ethernet driver; without it the table is keyboard / mouse only.
-NET_CORE    := nic netstack dhcp
+NET_CORE    := nic netstack dhcp tokxfer
 NET_DRIVERS := e1000 r8169 rtl8139 virtio_net usb_ecm
 NET_SHARED  := $(NET_CORE) $(NET_DRIVERS)
 ifeq ($(NET),1)
@@ -264,6 +268,9 @@ $(OS_BUILD)/tlog.o: $(SHARED_DIR)/tlog/tlog.asm | $(OS_BUILD)
 
 # 02's own command modules, one directory per feature
 $(OS_BUILD)/tlogcmd.o: $(P2_DIR)/tlog/tlogcmd.asm $(P2_DIR)/os_constants.inc | $(OS_BUILD)
+	$(NASM) $(OS_AFLAGS) $< -o $@
+
+$(OS_BUILD)/tlognet.o: $(P2_DIR)/tlog/tlognet.asm | $(OS_BUILD)
 	$(NASM) $(OS_AFLAGS) $< -o $@
 
 $(OS_BUILD)/netcmd.o: $(P2_DIR)/net/netcmd.asm | $(OS_BUILD)

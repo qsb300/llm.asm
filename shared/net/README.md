@@ -20,7 +20,7 @@ non-zero goes straight to USB. The stack talks only to `nic_send` / `nic_recv` /
 
 | File | Cards | Verified |
 |---|---|---|
-| `r8169.asm` | Realtek RTL8168g / 8111g (XID 0x4c0), RTL8168gu (0x509), RTL8168h / 8111h / 8168M (0x541, 0x6c0) | 8168g on real hardware: gigabit link, ARP, ping, UDP, transmit seen on the wire. gu and h use the Linux sequences, never run on a chip |
+| `r8169.asm` | Realtek RTL8168g / 8111g (XID 0x4c0), RTL8168gu (0x509), RTL8168h / 8111h / 8168M (0x541, 0x6c0) | 8168g on real hardware: gigabit link, ping. gu and h use the Linux sequences, never run on a chip |
 | `e1000.asm` | Intel 8254x family (QEMU's `-device e1000`), 82574L IDs | QEMU only |
 | `rtl8139.asm` | RTL8139 and register-compatible clones (10/100, port I/O) | QEMU only |
 | `virtio_net.asm` | virtio-net, legacy (1af4:1000) and modern (1af4:1041) interfaces | QEMU only (both interfaces) |
