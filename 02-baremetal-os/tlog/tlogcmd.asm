@@ -331,7 +331,11 @@ msg_tlog_stop:  db "[tlog] token log full: new tokens are not recorded. /tlog wr
 msg_tlog_near:  db "[tlog] token log nearly full: less than one more turn fits. /tlog dump saves it, /tlog wrap overwrites the oldest, or raise tlog=KiB", 10, 0
 msg_tlog_over:  db "[tlog] token log full: overwriting the oldest tokens", 10, 0
 msg_tlog_oom:   db "Token log: not enough memory, disabled", 10, 0
+%if NET
 msg_tlog_clear_ask: db "This empties the current session's token log; what it holds is lost unless /tlog send or /tlog dump saved it. Type /tlog clear yes to do it.", 10, 0
+%else
+msg_tlog_clear_ask: db "This empties the current session's token log; what it holds is lost unless /tlog dump saved it. Type /tlog clear yes to do it.", 10, 0
+%endif
 %if NET
 msg_tlog_usage: db "Usage: /tlog [dump|wrap|nowrap|clear|send|load] or /tlog [host=a.b.c.d] [port=N]", 10, 0
 %else

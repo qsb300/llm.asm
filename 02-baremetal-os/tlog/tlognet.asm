@@ -189,7 +189,7 @@ tlognet_cfg:
     inc     r12
     jmp     .f
 .noeq:                                  ; a word without '=' after the first one
-    movzx   eax, byte [r12]
+    movzx   r14d, byte [r12]            ; the delimiter; puts clobbers eax
     mov     byte [r12], 0
     lea     rsi, [rel s_c_unknown]
     call    puts
@@ -197,7 +197,7 @@ tlognet_cfg:
     call    puts
     lea     rsi, [rel s_nl]
     call    puts
-    test    al, al
+    test    r14b, r14b
     jz      .show
     inc     r12
     jmp     .tok
