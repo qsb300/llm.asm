@@ -373,6 +373,8 @@ tlog_info:
     test    r8, r8
     jz      .off
     call    ring_ptr                    ; clobbers rcx
+    test    rax, rax
+    jz      .off                        ; no ring for this session
     mov     rdx, [rax + TL_TOTAL]
     mov     rcx, [rax + TL_DROP]
     mov     rax, rdx
@@ -391,6 +393,8 @@ tlog_export:
     test    r9, r9
     jz      .none
     call    ring_ptr                    ; rax = ring, clobbers rcx
+    test    rax, rax
+    jz      .none
     mov     r8, rax
     mov     rax, [r8 + TL_TOTAL]
     xor     ebx, ebx                    ; index of the oldest kept token
